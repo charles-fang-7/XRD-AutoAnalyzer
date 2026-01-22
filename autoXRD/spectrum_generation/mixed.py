@@ -123,7 +123,7 @@ class MixedGen(object):
         if ref_struc.is_ordered:
             xtal_struc = pyxtal()
             xtal_struc.from_seed(ref_struc)
-            current_strain = random.choice(self.strain_range)
+            current_strain = np.random.choice(self.strain_range)
             xtal_struc.apply_perturbation(d_lat=current_strain, d_coor=0.0)
             pmg_struc = xtal_struc.to_pymatgen()
             return pmg_struc
@@ -162,8 +162,8 @@ class MixedGen(object):
     def strain_tensor(self):
         diag_range = self.diag_range
         off_diag_range = self.off_diag_range
-        s11, s22, s33 = [random.choice(diag_range) for v in range(3)]
-        s12, s13, s21, s23, s31, s32 = [random.choice(off_diag_range) for v in range(6)]
+        s11, s22, s33 = [np.random.choice(diag_range) for v in range(3)]
+        s12, s13, s21, s23, s31, s32 = [np.random.choice(off_diag_range) for v in range(6)]
         sg_class = self.sg_class
 
         if sg_class in ['cubic', 'orthorhombic', 'monoclinic', 'high-sym hexagonal/tetragonal']:
@@ -279,7 +279,7 @@ class MixedGen(object):
         angles, intensities = self.textured_pattern
 
         shift_range = np.linspace(-self.max_shift, self.max_shift, 1000)
-        shift = random.choice(shift_range)
+        shift = np.random.choice(shift_range)
         angles = np.array(angles) + shift
 
         steps = np.linspace(self.min_angle, self.max_angle, 4501)
@@ -293,7 +293,7 @@ class MixedGen(object):
 
         # Convolute every row with unique kernel
         # Iterate over rows; not vectorizable, changing kernel for every row
-        domain_size = random.choice(self.possible_domains)
+        domain_size = np.random.choice(self.possible_domains)
         step_size = (self.max_angle - self.min_angle)/4501
         for i in range(signals.shape[0]):
             row = signals[i,:]
@@ -311,7 +311,7 @@ class MixedGen(object):
 
         # Add impurity signal
         impurity_signal = self.impurity_spectrum
-        impurity_magnitude = random.choice(np.linspace(0, self.impur_amt, 100))
+        impurity_magnitude = np.random.choice(np.linspace(0, self.impur_amt, 100))
         impurity_signal = impurity_magnitude * impurity_signal / max(impurity_signal)
         signal += impurity_signal
 

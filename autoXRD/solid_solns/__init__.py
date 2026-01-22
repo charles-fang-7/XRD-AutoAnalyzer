@@ -103,32 +103,65 @@ class SolidSolnsGen(object):
                 for (site_A, site_B) in zip(struc_A, struc_B):
                     elem_A = ''.join([char for char in str(site_A.species_string) if char.isalpha()])
                     elem_B = ''.join([char for char in str(site_B.species_string) if char.isalpha()])
+                    
                     if solubility == True:
-                        site_A_oxi = oxi_dict_A[elem_A]
-                        site_B_oxi = oxi_dict_B[elem_B]
-                        if site_A_oxi.is_integer():
-                            if site_A_oxi == 0:
-                                possible_rA = [pt.Element(elem_A).atomic_radius]
+                        site_A_oxi = oxi_dict_A.get(elem_A, 0.0)
+                        site_B_oxi = oxi_dict_B.get(elem_B, 0.0)
+                        
+                        use_atomic_fallback = False # 初始化标志位
+                        
+                        # 1. 尝试获取 A 的半径
+                        try:
+                            if site_A_oxi.is_integer():
+                                if site_A_oxi == 0:
+                                    possible_rA = [pt.Element(elem_A).atomic_radius]
+                                else:
+                                    possible_rA = [pt.Element(elem_A).ionic_radii[site_A_oxi]]
                             else:
-                                possible_rA = [pt.Element(elem_A).ionic_radii[site_A_oxi]]
-                        else:
-                            possible_rA = []
-                            possible_rA.append(pt.Element(elem_A).ionic_radii[int(np.floor(site_A_oxi))])
-                            possible_rA.append(pt.Element(elem_A).ionic_radii[int(np.ceil(site_A_oxi))])
-                        if site_B_oxi.is_integer():
-                            if site_B_oxi == 0:
-                                possible_rB = [pt.Element(elem_B).atomic_radius]
-                            else:
-                                possible_rB = [pt.Element(elem_B).ionic_radii[site_B_oxi]]
-                        else:
-                            possible_rB = []
-                            possible_rB.append(pt.Element(elem_B).ionic_radii[int(np.floor(site_B_oxi))])
-                            possible_rB.append(pt.Element(elem_B).ionic_radii[int(np.ceil(site_B_oxi))])
+                                possible_rA = []
+                                possible_rA.append(pt.Element(elem_A).ionic_radii[int(np.floor(site_A_oxi))])
+                                possible_rA.append(pt.Element(elem_A).ionic_radii[int(np.ceil(site_A_oxi))])
+                        except KeyError:
+                            use_atomic_fallback = True # A 失败，触发回退
+                            print(f"Warning: Missing ionic radius for {elem_A} ({site_A_oxi}). Triggering atomic fallback for both.")
+
+                        # 2. 尝试获取 B 的半径 (只有在 A 没失败的情况下才继续试，省点劲)
+                        if not use_atomic_fallback:
+                            try:
+                                if site_B_oxi.is_integer():
+                                    if site_B_oxi == 0:
+                                        possible_rB = [pt.Element(elem_B).atomic_radius]
+                                    else:
+                                        possible_rB = [pt.Element(elem_B).ionic_radii[site_B_oxi]]
+                                else:
+                                    possible_rB = []
+                                    possible_rB.append(pt.Element(elem_B).ionic_radii[int(np.floor(site_B_oxi))])
+                                    possible_rB.append(pt.Element(elem_B).ionic_radii[int(np.ceil(site_B_oxi))])
+                            except KeyError:
+                                use_atomic_fallback = True # B 失败，触发回退
+                                print(f"Warning: Missing ionic radius for {elem_B} ({site_B_oxi}). Triggering atomic fallback for both.")
+
+                        # 3. 最终决策：“共进退”逻辑
+                        # 如果任何一方触发了回退，双方都必须强制使用原子半径，保证比较基准一致
+                        if use_atomic_fallback:
+                            possible_rA = [pt.Element(elem_A).atomic_radius]
+                            possible_rB = [pt.Element(elem_B).atomic_radius]
+
+                        # 4. 计算半径差 (Hume-Rothery Check)
+                        # 此时的 possible_rA 和 possible_rB 要么都是离子的，要么都是原子的
                         possible_diffs = []
-                        for rA in possible_rA:
-                            for rB in possible_rB:
-                                possible_diffs.append(abs(float(rA) - float(rB))/max([float(rA), float(rB)]))
-                        if min(possible_diffs) > 0.15:
+                        if possible_rA and possible_rB: # 确保非空
+                            for rA in possible_rA:
+                                for rB in possible_rB:
+                                    if rA is not None and rB is not None:
+                                        possible_diffs.append(abs(float(rA) - float(rB))/max([float(rA), float(rB)]))
+                        
+                        # 如果没有有效半径数据（比如连原子半径都没有），跳过判断还是默认为False？
+                        # 原逻辑是只要算出大于0.15就False。如果没算出，保持True。
+                        if possible_diffs:
+                            if min(possible_diffs) > 0.15:
+                                solubility = False
+                        else:
                             solubility = False
 
                 if solubility == True:

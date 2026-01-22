@@ -1,0 +1,5 @@
+# --- 核心黑名单 ---
+xrd_env/
+__pycache__/
+*.pyc
+.DS_Store
