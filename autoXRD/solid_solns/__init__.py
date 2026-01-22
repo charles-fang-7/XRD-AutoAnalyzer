@@ -100,66 +100,101 @@ class SolidSolnsGen(object):
                 except ValueError: ## Sometimes order matters
                     struc_A = self.matcher.get_s2_like_s1(struc_B, struc_A)
                 index = 0
-                for (site_A, site_B) in zip(struc_A, struc_B):
-                    elem_A = ''.join([char for char in str(site_A.species_string) if char.isalpha()])
-                    elem_B = ''.join([char for char in str(site_B.species_string) if char.isalpha()])
+                # --- 内部核心函数：混合策略获取半径 ---
+                def get_robust_radii(element_str, oxi_state):
+                    """
+                    获取可能的半径列表。
+                    逻辑：尽可能获取离子半径。如果发现数据缺失（KeyError），则补充原子半径。
+                    """
+                    radii_list = []
+                    el_obj = pt.Element(element_str)
+                    atomic_r = el_obj.atomic_radius
                     
-                    if solubility == True:
+                    # 标记是否发生了数据缺失
+                    missing_data_encountered = False
+
+                    if oxi_state == 0:
+                        # 0价直接用原子半径
+                        if atomic_r is not None: radii_list.append(atomic_r)
+                        return radii_list
+
+                    if oxi_state.is_integer():
+                        # --- 情况 A: 整数价态 ---
+                        try:
+                            r = el_obj.ionic_radii[oxi_state]
+                            radii_list.append(r)
+                        except KeyError:
+                            missing_data_encountered = True
+                    else:
+                        # --- 情况 B: 非整数价态 (如 2.5) ---
+                        floor_oxi = int(np.floor(oxi_state))
+                        ceil_oxi = int(np.ceil(oxi_state))
+                        
+                        # 1. 尝试向下取整
+                        try:
+                            r_floor = el_obj.ionic_radii[floor_oxi]
+                            radii_list.append(r_floor)
+                        except KeyError:
+                            missing_data_encountered = True # 标记：floor 没找到
+                        
+                        # 2. 尝试向上取整
+                        try:
+                            r_ceil = el_obj.ionic_radii[ceil_oxi]
+                            radii_list.append(r_ceil)
+                        except KeyError:
+                            missing_data_encountered = True # 标记：ceil 没找到
+
+                    # --- 最终决策 ---
+                    # 如果遇到了任何数据缺失（哪怕只缺了一个），或者列表本身就是空的
+                    # 我们就把原子半径加进去作为“保底”
+                    if missing_data_encountered or len(radii_list) == 0:
+                        if atomic_r is not None and atomic_r not in radii_list:
+                            radii_list.append(atomic_r)
+                            # Optional: 打印警告方便调试
+                            # print(f"Notice: Using atomic radius fallback for {element_str} (valence {oxi_state}) due to missing ionic data.")
+
+                    return missing_data_encountered, radii_list
+
+                # --- Radius Check Loop ---
+                for (site_A, site_B) in zip(struc_A, struc_B):
+                    elem_A = site_A.specie.symbol
+                    elem_B = site_B.specie.symbol
+                    
+                    if solubility:
                         site_A_oxi = oxi_dict_A.get(elem_A, 0.0)
                         site_B_oxi = oxi_dict_B.get(elem_B, 0.0)
-                        
-                        use_atomic_fallback = False # 初始化标志位
-                        
-                        # 1. 尝试获取 A 的半径
-                        try:
-                            if site_A_oxi.is_integer():
-                                if site_A_oxi == 0:
-                                    possible_rA = [pt.Element(elem_A).atomic_radius]
-                                else:
-                                    possible_rA = [pt.Element(elem_A).ionic_radii[site_A_oxi]]
-                            else:
-                                possible_rA = []
-                                possible_rA.append(pt.Element(elem_A).ionic_radii[int(np.floor(site_A_oxi))])
-                                possible_rA.append(pt.Element(elem_A).ionic_radii[int(np.ceil(site_A_oxi))])
-                        except KeyError:
-                            use_atomic_fallback = True # A 失败，触发回退
-                            print(f"Warning: Missing ionic radius for {elem_A} ({site_A_oxi}). Triggering atomic fallback for both.")
 
-                        # 2. 尝试获取 B 的半径 (只有在 A 没失败的情况下才继续试，省点劲)
-                        if not use_atomic_fallback:
-                            try:
-                                if site_B_oxi.is_integer():
-                                    if site_B_oxi == 0:
-                                        possible_rB = [pt.Element(elem_B).atomic_radius]
-                                    else:
-                                        possible_rB = [pt.Element(elem_B).ionic_radii[site_B_oxi]]
-                                else:
-                                    possible_rB = []
-                                    possible_rB.append(pt.Element(elem_B).ionic_radii[int(np.floor(site_B_oxi))])
-                                    possible_rB.append(pt.Element(elem_B).ionic_radii[int(np.ceil(site_B_oxi))])
-                            except KeyError:
-                                use_atomic_fallback = True # B 失败，触发回退
-                                print(f"Warning: Missing ionic radius for {elem_B} ({site_B_oxi}). Triggering atomic fallback for both.")
+                        # 使用新逻辑分别获取列表
+                        # 现在的列表中可能混合了 [离子半径, 原子半径]
+                        missing_A, possible_rA = get_robust_radii(elem_A, site_A_oxi)
+                        missing_B, possible_rB = get_robust_radii(elem_B, site_B_oxi)
+                        # 如果有任何一方缺失ionic数据，则确保原子半径被包含在列表中
+                        if missing_A or missing_B:
+                            atomic_A = pt.Element(elem_A).atomic_radius
+                            atomic_B = pt.Element(elem_B).atomic_radius
+                            if atomic_A is not None and atomic_A not in possible_rA:
+                                possible_rA.append(atomic_A)
+                            if atomic_B is not None and atomic_B not in possible_rB:
+                                possible_rB.append(atomic_B)
 
-                        # 3. 最终决策：“共进退”逻辑
-                        # 如果任何一方触发了回退，双方都必须强制使用原子半径，保证比较基准一致
-                        if use_atomic_fallback:
-                            possible_rA = [pt.Element(elem_A).atomic_radius]
-                            possible_rB = [pt.Element(elem_B).atomic_radius]
+                        # 如果完全没有任何半径数据，无法比较，跳过
+                        if not possible_rA or not possible_rB: 
+                            continue 
 
-                        # 4. 计算半径差 (Hume-Rothery Check)
-                        # 此时的 possible_rA 和 possible_rB 要么都是离子的，要么都是原子的
+                        # 4. 全排列计算半径差 (Hume-Rothery Check)
+                        # 只要 A 的列表和 B 的列表中，存在哪怕一对半径满足 <15% 差异，
+                        # 我们就认为这一对原子在尺寸上是兼容的。
                         possible_diffs = []
-                        if possible_rA and possible_rB: # 确保非空
-                            for rA in possible_rA:
-                                for rB in possible_rB:
-                                    if rA is not None and rB is not None:
-                                        possible_diffs.append(abs(float(rA) - float(rB))/max([float(rA), float(rB)]))
+                        for rA in possible_rA:
+                            for rB in possible_rB:
+                                if rA is not None and rB is not None:
+                                    diff = abs(float(rA) - float(rB))/max([float(rA), float(rB)])
+                                    possible_diffs.append(diff)
                         
-                        # 如果没有有效半径数据（比如连原子半径都没有），跳过判断还是默认为False？
-                        # 原逻辑是只要算出大于0.15就False。如果没算出，保持True。
                         if possible_diffs:
-                            if min(possible_diffs) > 0.15:
+                            # 只要最小值大于 0.2，说明穷尽了所有可能性（包括原子半径），原版值为 0.15
+                            # 依然找不到匹配的尺寸，这才判定为不互溶。
+                            if min(possible_diffs) > 0.2:
                                 solubility = False
                         else:
                             solubility = False
